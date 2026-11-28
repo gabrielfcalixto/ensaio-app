@@ -11,20 +11,56 @@ class AppSettings extends ChangeNotifier {
   String baseUrl = _defaultUrl;
   String apiKey = '';
 
+  /// 'hifi' = FLAC 24 bits sem perda; 'standard' = AAC 256 kbps (economiza dados)
+  String quality = 'hifi';
+
+  /// Tom em alta qualidade: o servidor transpõe com Signalsmith em vez do player
+  /// mudar em tempo real. Soa melhor, mas cada mudança de tom recarrega as faixas.
+  bool hqPitch = false;
+
+  /// Atraso de ida e volta do aparelho (saída + entrada), descontado das gravações.
+  int latencyMs = 0;
+
+  /// Dispositivo de entrada (interface de áudio, microfone USB...). Vazio = padrão do sistema.
+  String inputDeviceId = '';
+  String inputDeviceLabel = '';
+
+  /// 1 = mono (voz, guitarra direto na interface), 2 = estéreo
+  int recordChannels = 1;
+
   ApiClient get api => ApiClient(baseUrl: baseUrl, apiKey: apiKey);
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     baseUrl = p.getString('baseUrl') ?? _defaultUrl;
     apiKey = p.getString('apiKey') ?? '';
+    quality = p.getString('quality') ?? 'hifi';
+    hqPitch = p.getBool('hqPitch') ?? false;
+    latencyMs = p.getInt('latencyMs') ?? 0;
+    inputDeviceId = p.getString('inputDeviceId') ?? '';
+    inputDeviceLabel = p.getString('inputDeviceLabel') ?? '';
+    recordChannels = p.getInt('recordChannels') ?? 1;
   }
 
-  Future<void> save({required String baseUrl, required String apiKey}) async {
-    this.baseUrl = baseUrl.trim();
-    this.apiKey = apiKey.trim();
+  Future<void> save({
+    String? baseUrl,
+    String? apiKey,
+    String? quality,
+    bool? hqPitch,
+    int? latencyMs,
+    String? inputDeviceId,
+    String? inputDeviceLabel,
+    int? recordChannels,
+  }) async {
     final p = await SharedPreferences.getInstance();
-    await p.setString('baseUrl', this.baseUrl);
-    await p.setString('apiKey', this.apiKey);
+    if (baseUrl != null) await p.setString('baseUrl', this.baseUrl = baseUrl.trim());
+    if (apiKey != null) await p.setString('apiKey', this.apiKey = apiKey.trim());
+    if (quality != null) await p.setString('quality', this.quality = quality);
+    if (hqPitch != null) await p.setBool('hqPitch', this.hqPitch = hqPitch);
+    if (latencyMs != null) await p.setInt('latencyMs', this.latencyMs = latencyMs.clamp(0, 1000));
+    if (inputDeviceId != null) await p.setString('inputDeviceId', this.inputDeviceId = inputDeviceId);
+    if (inputDeviceLabel != null) await p.setString('inputDeviceLabel', this.inputDeviceLabel = inputDeviceLabel);
+    if (recordChannels != null) await p.setInt('recordChannels', this.recordChannels = recordChannels);
     notifyListeners();
   }
 }

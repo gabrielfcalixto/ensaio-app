@@ -17,6 +17,12 @@ class StemMixer extends ChangeNotifier {
   final ApiClient api;
   final Song song;
 
+  /// 'hifi' (FLAC) ou 'standard' (AAC)
+  final String quality;
+
+  /// Se verdadeiro, o tom é sempre transposto no servidor (Signalsmith), com mais qualidade.
+  final bool hqPitch;
+
   final Map<String, AudioPlayer> _players = {};
   final Map<String, double> volumes = {};
   final Set<String> muted = {};
@@ -36,27 +42,40 @@ class StemMixer extends ChangeNotifier {
   bool _seeking = false;
   bool _disposed = false;
 
+  /// Durante uma gravação o loop fica suspenso, senão a gravação desalinharia.
+  bool recording = false;
+
   /// Android (ExoPlayer) e desktop (media_kit) fazem pitch em tempo real.
   /// No iOS o servidor devolve as faixas já transpostas.
   static bool get realtimePitch =>
       !kIsWeb && (Platform.isAndroid || Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
-  StemMixer({required this.api, required this.song});
+  StemMixer({required this.api, required this.song, this.quality = 'hifi', this.hqPitch = false});
+
+  bool get _pitchInPlayer => realtimePitch && !hqPitch;
 
   List<String> get stems => song.stems;
   AudioPlayer get _master => _players[stems.first]!;
   bool get loopActive => loopA != null && loopB != null && loopB! > loopA!;
 
-  Future<void> init() async {
+  /// [startSemitones] e [startSpeed] permitem recriar o mixer (ex.: depois de uma gravação)
+  /// mantendo o tom e a velocidade em que o músico estava.
+  Future<void> init({int startSemitones = 0, double startSpeed = 1.0}) async {
     for (final s in stems) {
       _players[s] = AudioPlayer();
       volumes[s] = 1.0;
     }
+    semitones = startSemitones.clamp(-6, 6);
+    speed = startSpeed;
     try {
-      await _loadSources(serverSemitones: 0);
+      await _loadSources(serverSemitones: _pitchInPlayer ? 0 : semitones);
+      if (_pitchInPlayer && semitones != 0) {
+        final ratio = math.pow(2, semitones / 12).toDouble();
+        await Future.wait(_players.values.map((p) => p.setPitch(ratio)));
+      }
       _subs.add(_master.positionStream.listen(_onPosition));
       _subs.add(_master.playerStateStream.listen((st) {
-        if (st.processingState == ProcessingState.completed) {
+        if (st.processingState == ProcessingState.completed && !recording) {
           pause().then((_) => seek(loopActive ? loopA! : Duration.zero));
         }
       }));
@@ -71,7 +90,7 @@ class StemMixer extends ChangeNotifier {
 
   Future<void> _loadSources({required int serverSemitones}) async {
     final durations = await Future.wait(stems.map((s) {
-      final uri = api.stemUri(song.id, s, semitones: serverSemitones);
+      final uri = api.stemUri(song.id, s, semitones: serverSemitones, quality: quality);
       return _players[s]!.setAudioSource(AudioSource.uri(uri, headers: api.headers), preload: true);
     }));
     duration = durations.whereType<Duration>().fold(Duration.zero, (a, b) => b > a ? b : a);
@@ -82,7 +101,7 @@ class StemMixer extends ChangeNotifier {
   void _onPosition(Duration p) {
     if (_seeking) return;
     position = p;
-    if (playing && loopActive && p >= loopB!) {
+    if (playing && !recording && loopActive && p >= loopB!) {
       seek(loopA!);
     }
     _notify();
@@ -206,7 +225,7 @@ class StemMixer extends ChangeNotifier {
     if (st == semitones) return;
     semitones = st;
     _notify();
-    if (realtimePitch) {
+    if (_pitchInPlayer) {
       final ratio = math.pow(2, st / 12).toDouble();
       await Future.wait(_players.values.map((p) => p.setPitch(ratio)));
       return;

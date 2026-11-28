@@ -72,6 +72,22 @@ class Analysis {
   }
 }
 
+class Take {
+  final String id;
+  final String name;
+  final String? instrument;
+  final double offset;
+
+  Take({required this.id, required this.name, this.instrument, required this.offset});
+
+  factory Take.fromJson(Map<String, dynamic> j) => Take(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        instrument: j['instrument'] as String?,
+        offset: (j['offset'] as num?)?.toDouble() ?? 0,
+      );
+}
+
 class Song {
   final String id;
   final String title;
@@ -83,6 +99,8 @@ class Song {
   final Analysis? analysis;
   final double? bpm;
   final String? keyName;
+  final List<Take> takes;
+  final bool separate;
 
   Song({
     required this.id,
@@ -95,7 +113,18 @@ class Song {
     this.analysis,
     this.bpm,
     this.keyName,
+    this.takes = const [],
+    this.separate = true,
   });
+
+  Take? takeById(String id) {
+    for (final t in takes) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  bool isTake(String stem) => stem.startsWith('take_');
 
   bool get isDone => status == 'done';
   bool get isBusy => status == 'queued' || status == 'processing';
@@ -114,6 +143,10 @@ class Song {
       analysis: analysis,
       bpm: (j['bpm'] as num?)?.toDouble() ?? analysis?.bpm,
       keyName: (j['key'] as String?) ?? analysis?.key.name,
+      takes: ((j['takes'] as List?) ?? const [])
+          .map((e) => Take.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      separate: (j['separate'] as bool?) ?? true,
     );
   }
 }

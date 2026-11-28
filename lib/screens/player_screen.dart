@@ -1,25 +1,45 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../api.dart';
 import '../audio/stem_mixer.dart';
+import '../audio/take_recorder.dart';
 import '../models.dart';
 import '../music/chords.dart';
+import '../settings.dart';
+import '../widgets/recording.dart';
 import '../widgets/responsive.dart';
 
 class PlayerScreen extends StatefulWidget {
-  final ApiClient api;
+  final AppSettings settings;
   final String songId;
-  const PlayerScreen({super.key, required this.api, required this.songId});
+  const PlayerScreen({super.key, required this.settings, required this.songId});
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
+enum _Rec { idle, countIn, recording, uploading }
+
 class _PlayerScreenState extends State<PlayerScreen> {
   StemMixer? _mixer;
   String? _error;
   double? _dragging;
+
+  // Gravação
+  TakeRecorder? _recorder;
+  _Rec _rec = _Rec.idle;
+  int? _countIn;
+  double _level = -160;
+  Duration _recElapsed = Duration.zero;
+  Duration _recStart = Duration.zero;
+  int _preRollMs = 0;
+  RecordOptions? _recOptions;
+  StreamSubscription<double>? _levelSub;
+  Timer? _recTimer;
+
+  AppSettings get _settings => widget.settings;
 
   @override
   void initState() {
@@ -27,12 +47,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  /// Carrega (ou recarrega) a música e cria o mixer mantendo tom, velocidade e posição.
+  Future<void> _load({Duration? at}) async {
+    final old = _mixer;
     try {
-      final song = await widget.api.getSong(widget.songId);
-      final mixer = StemMixer(api: widget.api, song: song);
+      final song = await _settings.api.getSong(widget.songId);
+      final mixer = StemMixer(
+        api: _settings.api,
+        song: song,
+        quality: _settings.quality,
+        hqPitch: _settings.hqPitch,
+      );
       setState(() => _mixer = mixer);
-      await mixer.init();
+      old?.dispose();
+      await mixer.init(startSemitones: old?.semitones ?? 0, startSpeed: old?.speed ?? 1.0);
+      if (at != null) await mixer.seek(at);
     } catch (e) {
       setState(() => _error = '$e');
     }
@@ -40,8 +69,157 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _recTimer?.cancel();
+    _levelSub?.cancel();
+    _recorder?.dispose();
     _mixer?.dispose();
     super.dispose();
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  // ---------------------------------------------------------------- gravação
+
+  Future<void> _startRecordingFlow(StemMixer m) async {
+    final opts = await showModalBottomSheet<RecordOptions>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => RecordSetupSheet(
+        takeNumber: m.song.takes.length + 1,
+        inputLabel: _settings.inputDeviceLabel.isEmpty ? 'padrão do sistema' : _settings.inputDeviceLabel,
+        changedTempoOrKey: m.semitones != 0 || m.speed != 1.0,
+      ),
+    );
+    if (opts == null || !mounted) return;
+
+    final recorder = _recorder ??= TakeRecorder(_settings);
+    if (!await recorder.ensurePermission()) {
+      _snack('Sem permissão para usar o microfone.');
+      return;
+    }
+
+    await m.pause();
+    // Com loop marcado, a gravação começa no início do loop
+    _recStart = m.loopActive ? m.loopA! : m.position;
+    await m.seek(_recStart);
+    _recOptions = opts;
+
+    if (opts.countIn) {
+      final bpm = (m.song.analysis?.bpm ?? 100) * m.speed;
+      final beat = Duration(milliseconds: (60000 / bpm).round());
+      setState(() => _rec = _Rec.countIn);
+      for (var i = 4; i >= 1; i--) {
+        if (!mounted || _rec != _Rec.countIn) return;
+        setState(() => _countIn = i);
+        HapticFeedback.lightImpact();
+        await Future.delayed(beat);
+      }
+      if (!mounted || _rec != _Rec.countIn) return;
+    }
+
+    try {
+      await recorder.start();
+    } catch (e) {
+      setState(() => _rec = _Rec.idle);
+      _snack('Não foi possível iniciar a gravação: $e');
+      return;
+    }
+    // Tempo entre o gravador começar e a música começar: é descontado do início da gravação
+    final preRoll = Stopwatch()..start();
+    m.recording = true;
+    m.play();
+    _preRollMs = preRoll.elapsedMilliseconds;
+
+    _levelSub = recorder.levels().listen((db) {
+      if (mounted) setState(() => _level = db);
+    });
+    _recTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (mounted) setState(() => _recElapsed = recorder.elapsed);
+    });
+    setState(() {
+      _rec = _Rec.recording;
+      _countIn = null;
+    });
+  }
+
+  void _resetRecUi() {
+    _recTimer?.cancel();
+    _levelSub?.cancel();
+    _recTimer = null;
+    _levelSub = null;
+    _mixer?.recording = false;
+    setState(() {
+      _rec = _Rec.idle;
+      _countIn = null;
+      _level = -160;
+      _recElapsed = Duration.zero;
+    });
+  }
+
+  Future<void> _cancelRecording() async {
+    final wasRecording = _rec == _Rec.recording;
+    _resetRecUi();
+    await _mixer?.pause();
+    if (wasRecording) await _recorder?.cancel();
+  }
+
+  Future<void> _stopRecording(StemMixer m) async {
+    final file = await _recorder!.stop();
+    await m.pause();
+    _recTimer?.cancel();
+    _levelSub?.cancel();
+    m.recording = false;
+    if (file == null) {
+      _resetRecUi();
+      _snack('A gravação não gerou arquivo.');
+      return;
+    }
+    setState(() => _rec = _Rec.uploading);
+    try {
+      final opts = _recOptions!;
+      await _settings.api.uploadTake(
+        m.song.id,
+        file.path,
+        name: opts.name,
+        instrument: opts.instrument,
+        offset: _recStart.inMilliseconds / 1000,
+        latencyMs: _settings.latencyMs + _preRollMs,
+        semitones: m.semitones,
+        speed: m.speed,
+      );
+      await file.delete().catchError((_) => file);
+      _resetRecUi();
+      await _load(at: _recStart);
+      _snack('Gravação salva: ${opts.name}');
+    } catch (e) {
+      _resetRecUi();
+      _snack('Falha ao salvar a gravação: $e');
+    }
+  }
+
+  Future<void> _deleteTake(StemMixer m, Take t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Excluir gravação'),
+        content: Text('"${t.name}" será apagada.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Excluir')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _settings.api.deleteTake(m.song.id, t.id);
+      await _load(at: m.position);
+    } catch (e) {
+      _snack('$e');
+    }
   }
 
   @override
@@ -59,6 +237,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         appBar: AppBar(
           title: Text(mixer.song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
+            IconButton(
+              tooltip: 'Gravar por cima',
+              icon: const Icon(Icons.mic_none),
+              onPressed: _rec == _Rec.idle && !mixer.loading && mixer.error == null
+                  ? () => _startRecordingFlow(mixer)
+                  : null,
+            ),
             PopupMenuButton<String>(
               tooltip: 'Modo ensaio',
               icon: const Icon(Icons.person_outline),
@@ -71,26 +256,58 @@ class _PlayerScreenState extends State<PlayerScreen> {
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(enabled: false, child: Text('Tocar junto: tirar...')),
-                for (final s in mixer.stems) PopupMenuItem(value: s, child: Text(stemLabel(s))),
+                for (final s in mixer.stems)
+                  PopupMenuItem(value: s, child: Text(mixer.song.takeById(s)?.name ?? stemLabel(s))),
                 const PopupMenuDivider(),
                 const PopupMenuItem(value: '_reset', child: Text('Restaurar mix')),
               ],
             ),
           ],
         ),
+        bottomNavigationBar: _rec == _Rec.idle
+            ? null
+            : RecordingBar(
+                countIn: _countIn,
+                elapsed: _recElapsed,
+                level: _level,
+                uploading: _rec == _Rec.uploading,
+                onStop: () => _stopRecording(mixer),
+                onCancel: _cancelRecording,
+              ),
         body: mixer.error != null
             ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(mixer.error!)))
             : _shortcuts(
                 mixer,
                 LayoutBuilder(builder: (context, c) {
-                  final main = [
+                  // Durante a gravação, tom, velocidade e posição ficam travados
+                  final locked = _rec != _Rec.idle;
+                  Widget lock(Widget w) => IgnorePointer(
+                        ignoring: locked,
+                        child: AnimatedOpacity(
+                          opacity: locked ? 0.4 : 1,
+                          duration: const Duration(milliseconds: 150),
+                          child: w,
+                        ),
+                      );
+                  final main = <Widget>[
                     _ChordPanel(mixer: mixer),
                     const SizedBox(height: 20),
-                    _transport(context, mixer),
+                    lock(_transport(context, mixer)),
                     const SizedBox(height: 12),
-                    _controls(context, mixer),
+                    lock(_controls(context, mixer)),
                   ];
-                  final stems = [for (final s in mixer.stems) _StemRow(mixer: mixer, stem: s)];
+                  final stems = [
+                    for (final s in mixer.stems)
+                      _StemRow(
+                        mixer: mixer,
+                        stem: s,
+                        label: mixer.song.takeById(s)?.name ?? stemLabel(s),
+                        isTake: mixer.song.isTake(s),
+                        onDelete: mixer.song.takeById(s) == null || _rec != _Rec.idle
+                            ? null
+                            : () => _deleteTake(mixer, mixer.song.takeById(s)!),
+                      ),
+                  ];
 
                   // Desktop/tablet largo: controles à esquerda, mixer à direita
                   if (c.maxWidth >= 980) {
@@ -144,6 +361,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Atalhos de teclado (desktop): espaço toca/pausa, setas navegam e mudam o tom,
   /// L marca o loop, Esc limpa o loop, [ e ] mudam a velocidade.
   Widget _shortcuts(StemMixer m, Widget child) {
+    if (_rec != _Rec.idle) return child; // nada de atalhos durante a gravação
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.space): () => m.toggle(),
@@ -381,7 +599,16 @@ class _ChordPanel extends StatelessWidget {
 class _StemRow extends StatelessWidget {
   final StemMixer mixer;
   final String stem;
-  const _StemRow({required this.mixer, required this.stem});
+  final String label;
+  final bool isTake;
+  final VoidCallback? onDelete;
+  const _StemRow({
+    required this.mixer,
+    required this.stem,
+    required this.label,
+    this.isTake = false,
+    this.onDelete,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -414,10 +641,22 @@ class _StemRow extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(
-            width: 76,
-            child: Text(
-              stemLabel(stem),
-              style: TextStyle(color: audible ? scheme.onSurface : scheme.onSurface.withValues(alpha: 0.35)),
+            width: 96,
+            child: Row(
+              children: [
+                if (isTake) ...[
+                  Icon(Icons.mic_none, size: 14, color: scheme.primary),
+                  const SizedBox(width: 4),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: audible ? scheme.onSurface : scheme.onSurface.withValues(alpha: 0.35)),
+                  ),
+                ),
+              ],
             ),
           ),
           chip('M', isMuted, () => mixer.toggleMute(stem)),
@@ -429,6 +668,13 @@ class _StemRow extends StatelessWidget {
               onChanged: (v) => mixer.setVolume(stem, v),
             ),
           ),
+          if (onDelete != null)
+            IconButton(
+              tooltip: 'Excluir gravação',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: onDelete,
+            ),
         ],
       ),
     );

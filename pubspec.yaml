@@ -1,7 +1,7 @@
 name: ensaio
 description: Separação de faixas, tom, velocidade e acordes para ensaio de banda.
 publish_to: "none"
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -17,6 +17,9 @@ dependencies:
   media_kit_libs_windows_audio: ^1.0.9
   media_kit_libs_macos_audio: ^1.1.4
   file_picker: ^8.1.2
+  # Gravação de voz e instrumentos (WAV sem perda, escolha de entrada, medidor de nível)
+  record: ^7.2.0
+  path_provider: ^2.1.4
   shared_preferences: ^2.3.2
 
 dev_dependencies:

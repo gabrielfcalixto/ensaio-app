@@ -46,6 +46,7 @@ const stemLabels = {
   'guitar': 'Guitarra',
   'piano': 'Piano',
   'other': 'Outros',
+  'mix': 'Mix',
 };
 
 String stemLabel(String stem) => stemLabels[stem] ?? stem;

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../settings.dart';
 import '../widgets/responsive.dart';
+import 'idea_recorder_screen.dart';
 import 'player_screen.dart';
 import 'settings_screen.dart';
 
@@ -79,7 +80,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() => _uploading = false);
   }
 
-  Future<void> _confirmDelete(Song s) async {
+  Future<void> _recordIdea() async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => IdeaRecorderScreen(settings: widget.settings)),
+    );
+    if (saved == true) await _refresh();
+  }
+
+    Future<void> _confirmDelete(Song s) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -113,7 +122,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (!s.isDone) return;
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => PlayerScreen(api: widget.settings.api, songId: s.id)),
+      MaterialPageRoute(builder: (_) => PlayerScreen(settings: widget.settings, songId: s.id)),
     );
   }
 
@@ -126,6 +135,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (s.isBusy) return s.stage ?? 'Processando';
     if (s.hasError) return 'Erro. Toque para tentar de novo.';
     final parts = <String>[
+      if (!s.separate) 'Gravação',
       if (s.keyName != null) 'Tom ${s.keyName}',
       if (s.bpm != null) '${s.bpm!.round()} BPM',
       if (s.duration != null) _fmt(s.duration!),
@@ -156,12 +166,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _uploading ? null : _upload,
-        icon: _uploading
-            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-            : const Icon(Icons.add),
-        label: Text(_uploading ? 'Enviando' : 'Música'),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.small(
+            heroTag: 'ideia',
+            tooltip: 'Gravar ideia',
+            onPressed: _uploading ? null : _recordIdea,
+            child: const Icon(Icons.mic_none),
+          ),
+          const SizedBox(height: 12),
+          FloatingActionButton.extended(
+            heroTag: 'musica',
+            onPressed: _uploading ? null : _upload,
+            icon: _uploading
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.add),
+            label: Text(_uploading ? 'Enviando' : 'Música'),
+          ),
+        ],
       ),
       body: MaxWidth(
        child: RefreshIndicator(

@@ -52,10 +52,12 @@ class ApiClient {
     return Song.fromJson(_json(r) as Map<String, dynamic>);
   }
 
-  Future<Song> upload(String filePath, {String? title}) async {
+  /// Envia uma música. Com [separate] falso, vira uma faixa só (ex.: uma ideia gravada no app).
+  Future<Song> upload(String filePath, {String? title, bool separate = true}) async {
     final req = http.MultipartRequest('POST', _u('/songs'))
       ..headers.addAll(headers)
-      ..files.add(await http.MultipartFile.fromPath('file', filePath));
+      ..files.add(await http.MultipartFile.fromPath('file', filePath))
+      ..fields['separate'] = separate ? 'true' : 'false';
     if (title != null && title.trim().isNotEmpty) req.fields['title'] = title.trim();
     final streamed = await req.send();
     final r = await http.Response.fromStream(streamed);
@@ -72,6 +74,39 @@ class ApiClient {
     return Song.fromJson(_json(r) as Map<String, dynamic>);
   }
 
-  Uri stemUri(String id, String stem, {int semitones = 0}) =>
-      _u('/songs/$id/stems/$stem', semitones == 0 ? null : {'semitones': '$semitones'});
+  /// Envia uma gravação feita por cima da música. [offset] é a posição da música (s)
+  /// em que a gravação começou; [latencyMs] é descontado do início do arquivo.
+  Future<Song> uploadTake(
+    String songId,
+    String filePath, {
+    required String name,
+    String? instrument,
+    required double offset,
+    required int latencyMs,
+    int semitones = 0,
+    double speed = 1.0,
+  }) async {
+    final req = http.MultipartRequest('POST', _u('/songs/$songId/takes'))
+      ..headers.addAll(headers)
+      ..files.add(await http.MultipartFile.fromPath('file', filePath))
+      ..fields['name'] = name
+      ..fields['offset'] = offset.toStringAsFixed(3)
+      ..fields['latency_ms'] = '${latencyMs.clamp(0, 1000)}'
+      ..fields['semitones'] = '$semitones'
+      ..fields['speed'] = speed.toStringAsFixed(3);
+    if (instrument != null) req.fields['instrument'] = instrument;
+    final r = await http.Response.fromStream(await req.send());
+    return Song.fromJson(_json(r) as Map<String, dynamic>);
+  }
+
+  Future<void> deleteTake(String songId, String takeId) async {
+    final r = await http.delete(_u('/songs/$songId/takes/$takeId'), headers: headers);
+    if (r.statusCode >= 400) _fail(r);
+  }
+
+  /// [quality]: 'hifi' (FLAC 24 bits, sem perda) ou 'standard' (AAC 256 kbps).
+  Uri stemUri(String id, String stem, {int semitones = 0, String quality = 'hifi'}) => _u(
+        '/songs/$id/stems/$stem',
+        {'quality': quality, if (semitones != 0) 'semitones': '$semitones'},
+      );
 }
