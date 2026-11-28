@@ -1,0 +1,28 @@
+name: ensaio
+description: Separação de faixas, tom, velocidade e acordes para ensaio de banda.
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  just_audio: ^0.10.4
+  # Áudio no desktop (Windows, Linux, macOS) com tom em tempo real
+  just_audio_media_kit: ^2.1.0
+  media_kit_libs_linux: ^1.1.3
+  media_kit_libs_windows_audio: ^1.0.9
+  media_kit_libs_macos_audio: ^1.1.4
+  file_picker: ^8.1.2
+  shared_preferences: ^2.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
