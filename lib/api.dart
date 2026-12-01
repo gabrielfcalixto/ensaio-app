@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -12,6 +13,9 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
+  static const _requestTimeout = Duration(seconds: 10);
+  static const _uploadTimeout = Duration(minutes: 5);
+
   final String baseUrl;
   final String apiKey;
 
@@ -21,6 +25,21 @@ class ApiClient {
   Map<String, String> get headers => apiKey.isEmpty ? {} : {'X-API-Key': apiKey};
 
   Uri _u(String path, [Map<String, String>? query]) => Uri.parse('$baseUrl$path').replace(queryParameters: query);
+
+  Future<http.Response> _send(
+    http.BaseRequest request, {
+    Duration timeout = _requestTimeout,
+  }) async {
+    final client = http.Client();
+    request.headers.addAll(headers);
+    try {
+      return await client.send(request).then(http.Response.fromStream).timeout(timeout);
+    } on TimeoutException {
+      throw ApiException('O servidor não respondeu a tempo.');
+    } finally {
+      client.close();
+    }
+  }
 
   Never _fail(http.Response r) {
     String msg = 'Erro ${r.statusCode}';
@@ -38,39 +57,37 @@ class ApiClient {
   }
 
   Future<bool> health() async {
-    final r = await http.get(_u('/health'), headers: headers).timeout(const Duration(seconds: 5));
+    final r = await _send(http.Request('GET', _u('/health')), timeout: const Duration(seconds: 5));
     return r.statusCode == 200;
   }
 
   Future<List<Song>> listSongs() async {
-    final r = await http.get(_u('/songs'), headers: headers);
+    final r = await _send(http.Request('GET', _u('/songs')));
     return (_json(r) as List).map((e) => Song.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<Song> getSong(String id) async {
-    final r = await http.get(_u('/songs/$id'), headers: headers);
+    final r = await _send(http.Request('GET', _u('/songs/$id')));
     return Song.fromJson(_json(r) as Map<String, dynamic>);
   }
 
   /// Envia uma música. Com [separate] falso, vira uma faixa só (ex.: uma ideia gravada no app).
   Future<Song> upload(String filePath, {String? title, bool separate = true}) async {
     final req = http.MultipartRequest('POST', _u('/songs'))
-      ..headers.addAll(headers)
       ..files.add(await http.MultipartFile.fromPath('file', filePath))
       ..fields['separate'] = separate ? 'true' : 'false';
     if (title != null && title.trim().isNotEmpty) req.fields['title'] = title.trim();
-    final streamed = await req.send();
-    final r = await http.Response.fromStream(streamed);
+    final r = await _send(req, timeout: _uploadTimeout);
     return Song.fromJson(_json(r) as Map<String, dynamic>);
   }
 
   Future<void> delete(String id) async {
-    final r = await http.delete(_u('/songs/$id'), headers: headers);
+    final r = await _send(http.Request('DELETE', _u('/songs/$id')));
     if (r.statusCode >= 400) _fail(r);
   }
 
   Future<Song> retry(String id) async {
-    final r = await http.post(_u('/songs/$id/retry'), headers: headers);
+    final r = await _send(http.Request('POST', _u('/songs/$id/retry')));
     return Song.fromJson(_json(r) as Map<String, dynamic>);
   }
 
@@ -87,7 +104,6 @@ class ApiClient {
     double speed = 1.0,
   }) async {
     final req = http.MultipartRequest('POST', _u('/songs/$songId/takes'))
-      ..headers.addAll(headers)
       ..files.add(await http.MultipartFile.fromPath('file', filePath))
       ..fields['name'] = name
       ..fields['offset'] = offset.toStringAsFixed(3)
@@ -95,12 +111,12 @@ class ApiClient {
       ..fields['semitones'] = '$semitones'
       ..fields['speed'] = speed.toStringAsFixed(3);
     if (instrument != null) req.fields['instrument'] = instrument;
-    final r = await http.Response.fromStream(await req.send());
+    final r = await _send(req, timeout: _uploadTimeout);
     return Song.fromJson(_json(r) as Map<String, dynamic>);
   }
 
   Future<void> deleteTake(String songId, String takeId) async {
-    final r = await http.delete(_u('/songs/$songId/takes/$takeId'), headers: headers);
+    final r = await _send(http.Request('DELETE', _u('/songs/$songId/takes/$takeId')));
     if (r.statusCode >= 400) _fail(r);
   }
 

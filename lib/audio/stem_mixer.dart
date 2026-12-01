@@ -14,6 +14,8 @@ import '../models.dart';
 /// Cada faixa é um AudioPlayer. O primeiro é o "mestre": a posição dele manda,
 /// e um timer corrige a deriva dos outros periodicamente.
 class StemMixer extends ChangeNotifier {
+  static const _trackTimeout = Duration(seconds: 30);
+
   final ApiClient api;
   final Song song;
 
@@ -61,17 +63,19 @@ class StemMixer extends ChangeNotifier {
   /// [startSemitones] e [startSpeed] permitem recriar o mixer (ex.: depois de uma gravação)
   /// mantendo o tom e a velocidade em que o músico estava.
   Future<void> init({int startSemitones = 0, double startSpeed = 1.0}) async {
-    for (final s in stems) {
-      _players[s] = AudioPlayer();
-      volumes[s] = 1.0;
-    }
     semitones = startSemitones.clamp(-6, 6);
     speed = startSpeed;
     try {
+      for (final s in stems) {
+        _players[s] = AudioPlayer();
+        volumes[s] = 1.0;
+      }
       await _loadSources(serverSemitones: _pitchInPlayer ? 0 : semitones);
+      if (_disposed) return;
       if (_pitchInPlayer && semitones != 0) {
         final ratio = math.pow(2, semitones / 12).toDouble();
-        await Future.wait(_players.values.map((p) => p.setPitch(ratio)));
+        await Future.wait(_players.values.map((p) => p.setPitch(ratio))).timeout(_trackTimeout);
+        if (_disposed) return;
       }
       _subs.add(_master.positionStream.listen(_onPosition));
       _subs.add(_master.playerStateStream.listen((st) {
@@ -80,22 +84,25 @@ class StemMixer extends ChangeNotifier {
         }
       }));
       _syncTimer = Timer.periodic(const Duration(seconds: 2), (_) => _resync());
-      loading = false;
+    } on TimeoutException {
+      error = 'As faixas demoraram para carregar.';
     } catch (e) {
       error = 'Não foi possível carregar as faixas: $e';
+    } finally {
       loading = false;
+      _notify();
     }
-    _notify();
   }
 
   Future<void> _loadSources({required int serverSemitones}) async {
     final durations = await Future.wait(stems.map((s) {
       final uri = api.stemUri(song.id, s, semitones: serverSemitones, quality: quality);
       return _players[s]!.setAudioSource(AudioSource.uri(uri, headers: api.headers), preload: true);
-    }));
+    }), eagerError: true).timeout(_trackTimeout);
+    if (_disposed) return;
     duration = durations.whereType<Duration>().fold(Duration.zero, (a, b) => b > a ? b : a);
-    await Future.wait(_players.values.map((p) => p.setSpeed(speed)));
-    _applyVolumes();
+    await Future.wait(_players.values.map((p) => p.setSpeed(speed))).timeout(_trackTimeout);
+    if (!_disposed) _applyVolumes();
   }
 
   void _onPosition(Duration p) {
@@ -222,10 +229,10 @@ class StemMixer extends ChangeNotifier {
 
   Future<void> setSemitones(int st) async {
     st = st.clamp(-6, 6);
-    if (st == semitones) return;
+    if (loading || error != null || st == semitones) return;
     semitones = st;
-    _notify();
     if (_pitchInPlayer) {
+      _notify();
       final ratio = math.pow(2, st / 12).toDouble();
       await Future.wait(_players.values.map((p) => p.setPitch(ratio)));
       return;
@@ -233,18 +240,23 @@ class StemMixer extends ChangeNotifier {
     // Recarrega as faixas transpostas pelo servidor mantendo a posição
     final wasPlaying = playing;
     final at = position;
-    await pause();
     loading = true;
     _notify();
     try {
+      await pause().timeout(_trackTimeout);
+      if (_disposed) return;
       await _loadSources(serverSemitones: st);
-      await seek(at);
-      if (wasPlaying) play();
+      if (_disposed) return;
+      await seek(at).timeout(_trackTimeout);
+    } on TimeoutException {
+      error = 'As faixas demoraram para carregar após a mudança de tom.';
     } catch (e) {
       error = 'Falha ao mudar o tom: $e';
+    } finally {
+      loading = false;
+      _notify();
     }
-    loading = false;
-    _notify();
+    if (wasPlaying && !_disposed) play();
   }
 
   // ---- Loop A-B ----

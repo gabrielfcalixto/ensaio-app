@@ -10,6 +10,7 @@ import '../music/chords.dart';
 import '../settings.dart';
 import '../widgets/recording.dart';
 import '../widgets/responsive.dart';
+import '../widgets/studio.dart';
 
 class PlayerScreen extends StatefulWidget {
   final AppSettings settings;
@@ -25,6 +26,7 @@ enum _Rec { idle, countIn, recording, uploading }
 class _PlayerScreenState extends State<PlayerScreen> {
   StemMixer? _mixer;
   String? _error;
+  bool _loadingSong = false;
   double? _dragging;
 
   // Gravação
@@ -49,21 +51,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Carrega (ou recarrega) a música e cria o mixer mantendo tom, velocidade e posição.
   Future<void> _load({Duration? at}) async {
+    if (!mounted || _loadingSong) return;
+    setState(() {
+      _loadingSong = true;
+      _error = null;
+    });
     final old = _mixer;
     try {
-      final song = await _settings.api.getSong(widget.songId);
+      final api = _settings.api;
+      final song = await api.getSong(widget.songId);
+      if (!mounted) return;
       final mixer = StemMixer(
-        api: _settings.api,
+        api: api,
         song: song,
         quality: _settings.quality,
         hqPitch: _settings.hqPitch,
       );
-      setState(() => _mixer = mixer);
+      setState(() {
+        _mixer = mixer;
+        _loadingSong = false;
+      });
       old?.dispose();
       await mixer.init(startSemitones: old?.semitones ?? 0, startSpeed: old?.speed ?? 1.0);
-      if (at != null) await mixer.seek(at);
+      if (at != null && mounted && identical(_mixer, mixer) && mixer.error == null) {
+        await mixer.seek(at);
+      }
     } catch (e) {
-      setState(() => _error = '$e');
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loadingSong = false;
+      });
     }
   }
 
@@ -80,6 +98,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
+
+  Widget _loadError(String message, {Duration? at}) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(message, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              OutlinedButton(onPressed: () => _load(at: at), child: const Text('Tentar novamente')),
+            ],
+          ),
+        ),
+      );
 
   // ---------------------------------------------------------------- gravação
 
@@ -226,16 +258,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget build(BuildContext context) {
     final mixer = _mixer;
     if (_error != null) {
-      return Scaffold(appBar: AppBar(), body: Center(child: Text(_error!)));
+      return Scaffold(appBar: AppBar(), body: _loadError(_error!, at: mixer?.position));
     }
-    if (mixer == null) {
+    if (_loadingSong || mixer == null) {
       return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
     }
     return ListenableBuilder(
       listenable: mixer,
       builder: (context, _) => Scaffold(
         appBar: AppBar(
-          title: Text(mixer.song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: const Text('Biblioteca'),
           actions: [
             IconButton(
               tooltip: 'Gravar por cima',
@@ -245,6 +277,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   : null,
             ),
             PopupMenuButton<String>(
+              enabled: !mixer.loading && mixer.error == null,
               tooltip: 'Modo ensaio',
               icon: const Icon(Icons.person_outline),
               onSelected: (v) {
@@ -275,93 +308,150 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onCancel: _cancelRecording,
               ),
         body: mixer.error != null
-            ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(mixer.error!)))
-            : _shortcuts(
-                mixer,
-                LayoutBuilder(builder: (context, c) {
-                  // Durante a gravação, tom, velocidade e posição ficam travados
-                  final locked = _rec != _Rec.idle;
-                  Widget lock(Widget w) => IgnorePointer(
-                        ignoring: locked,
-                        child: AnimatedOpacity(
-                          opacity: locked ? 0.4 : 1,
-                          duration: const Duration(milliseconds: 150),
-                          child: w,
-                        ),
-                      );
-                  final main = <Widget>[
-                    _ChordPanel(mixer: mixer),
-                    const SizedBox(height: 20),
-                    lock(_transport(context, mixer)),
-                    const SizedBox(height: 12),
-                    lock(_controls(context, mixer)),
-                  ];
-                  final stems = [
-                    for (final s in mixer.stems)
-                      _StemRow(
-                        mixer: mixer,
-                        stem: s,
-                        label: mixer.song.takeById(s)?.name ?? stemLabel(s),
-                        isTake: mixer.song.isTake(s),
-                        onDelete: mixer.song.takeById(s) == null || _rec != _Rec.idle
-                            ? null
-                            : () => _deleteTake(mixer, mixer.song.takeById(s)!),
-                      ),
-                  ];
-
-                  // Desktop/tablet largo: controles à esquerda, mixer à direita
-                  if (c.maxWidth >= 980) {
-                    return Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 1240),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: ListView(padding: const EdgeInsets.fromLTRB(32, 8, 24, 32), children: main),
-                            ),
-                            const VerticalDivider(width: 1),
-                            Expanded(
-                              flex: 2,
-                              child: ListView(
-                                padding: const EdgeInsets.fromLTRB(24, 8, 32, 32),
-                                children: [
-                                  Text('Mixer', style: Theme.of(context).textTheme.titleSmall),
-                                  const SizedBox(height: 12),
-                                  ...stems,
-                                  const SizedBox(height: 24),
-                                  _shortcutHelp(context),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }
-                  return MaxWidth(
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-                      children: [
-                        ...main,
-                        const SizedBox(height: 16),
-                        const Divider(height: 1),
-                        const SizedBox(height: 8),
-                        ...stems,
-                      ],
-                    ),
-                  );
-                }),
-              ),
+            ? _loadError(mixer.error!, at: mixer.position)
+            : _shortcuts(mixer, _playerLayout(context, mixer)),
       ),
+    );
+  }
+
+  Widget _playerLayout(BuildContext context, StemMixer mixer) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final locked = _rec != _Rec.idle;
+
+    Widget lock(Widget child) => IgnorePointer(
+          ignoring: locked,
+          child: AnimatedOpacity(
+            opacity: locked ? 0.45 : 1,
+            duration: const Duration(milliseconds: 150),
+            child: child,
+          ),
+        );
+
+    final playback = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StudioPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _ChordPanel(mixer: mixer),
+              const SizedBox(height: 20),
+              const Divider(),
+              const SizedBox(height: 10),
+              lock(_transport(context, mixer)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        StudioPanel(child: lock(_controls(context, mixer))),
+      ],
+    );
+
+    final tracks = StudioPanel(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, color: colors.primary, size: 20),
+              const SizedBox(width: 9),
+              Text('Mixer', style: theme.textTheme.titleLarge),
+              const Spacer(),
+              Text(
+                mixer.stems.length == 1 ? '1 faixa' : '${mixer.stems.length} faixas',
+                style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          for (var index = 0; index < mixer.stems.length; index++) ...[
+            if (index > 0) const Divider(),
+            _stemRow(mixer, mixer.stems[index]),
+          ],
+        ],
+      ),
+    );
+
+    return MaxWidth(
+      width: 1240,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 900;
+          return ListView(
+            padding: EdgeInsets.fromLTRB(wide ? 28 : 16, 18, wide ? 28 : 16, 28),
+            children: [
+              Row(
+                children: [
+                  StudioIcon(icon: Icons.graphic_eq_rounded, color: colors.primary, size: wide ? 54 : 44),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      mixer.song.title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: wide ? theme.textTheme.headlineMedium : theme.textTheme.titleLarge,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 6, child: playback),
+                    const SizedBox(width: 18),
+                    Expanded(
+                      flex: 5,
+                      child: Column(
+                        children: [
+                          tracks,
+                          const SizedBox(height: 14),
+                          StudioPanel(
+                            padding: EdgeInsets.zero,
+                            child: ExpansionTile(
+                              shape: const Border(),
+                              collapsedShape: const Border(),
+                              leading: const Icon(Icons.keyboard_outlined, size: 20),
+                              title: const Text('Atalhos de teclado'),
+                              expandedAlignment: Alignment.centerLeft,
+                              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              children: [_shortcutHelp(context)],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                playback,
+                const SizedBox(height: 14),
+                tracks,
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _stemRow(StemMixer mixer, String stem) {
+    final take = mixer.song.takeById(stem);
+    return _StemRow(
+      mixer: mixer,
+      stem: stem,
+      label: take?.name ?? stemLabel(stem),
+      onDelete: take == null || _rec != _Rec.idle ? null : () => _deleteTake(mixer, take),
     );
   }
 
   /// Atalhos de teclado (desktop): espaço toca/pausa, setas navegam e mudam o tom,
   /// L marca o loop, Esc limpa o loop, [ e ] mudam a velocidade.
   Widget _shortcuts(StemMixer m, Widget child) {
-    if (_rec != _Rec.idle) return child; // nada de atalhos durante a gravação
+    if (_rec != _Rec.idle || m.loading) return child;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.space): () => m.toggle(),
@@ -371,15 +461,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => m.setSemitones(m.semitones - 1),
         const SingleActivator(LogicalKeyboardKey.keyL): m.markLoop,
         const SingleActivator(LogicalKeyboardKey.escape): m.clearLoop,
-        const SingleActivator(LogicalKeyboardKey.bracketLeft): () => m.setSpeed((m.speed - 0.05).clamp(0.5, 1.5)),
-        const SingleActivator(LogicalKeyboardKey.bracketRight): () => m.setSpeed((m.speed + 0.05).clamp(0.5, 1.5)),
+        const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+            m.setSpeed((m.speed - 0.05).clamp(0.5, 1.5)),
+        const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+            m.setSpeed((m.speed + 0.05).clamp(0.5, 1.5)),
       },
       child: Focus(autofocus: true, child: child),
     );
   }
 
   Widget _shortcutHelp(BuildContext context) {
-    final style = TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45));
+    final style =
+        TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45));
     return Text(
       'Espaço  tocar/pausar\n'
       'Setas esquerda/direita  voltar/avançar 5 s\n'
@@ -393,7 +486,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget _transport(BuildContext context, StemMixer m) {
     final total = m.duration.inMilliseconds.toDouble();
     final value = (_dragging ?? m.position.inMilliseconds.toDouble()).clamp(0.0, total > 0 ? total : 1.0);
-    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55);
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final accent = Theme.of(context).colorScheme.primary;
 
     return Column(
@@ -406,12 +499,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: LayoutBuilder(builder: (_, c) {
                   const pad = 24.0;
                   final w = c.maxWidth - pad * 2;
-                  final a = m.loopA!.inMilliseconds / total * w;
-                  final b = m.loopB!.inMilliseconds / total * w;
+                  if (w <= 0) return const SizedBox.shrink();
+                  final a = (m.loopA!.inMilliseconds / total).clamp(0.0, 1.0) * w;
+                  final b = (m.loopB!.inMilliseconds / total).clamp(0.0, 1.0) * w;
                   return Stack(children: [
                     Positioned(
                       left: pad + a,
-                      width: (b - a).clamp(2.0, w),
+                      width: b - a,
                       top: 18,
                       bottom: 18,
                       child: DecoratedBox(
@@ -427,6 +521,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Slider(
               value: value,
               max: total > 0 ? total : 1.0,
+              semanticFormatterCallback: (value) => _fmt(Duration(milliseconds: value.round())),
               onChanged: m.loading ? null : (v) => setState(() => _dragging = v),
               onChangeEnd: (v) {
                 setState(() => _dragging = null);
@@ -439,7 +534,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Row(
             children: [
-              Text(_fmt(Duration(milliseconds: value.round())), style: TextStyle(color: muted, fontSize: 12)),
+              Text(_fmt(Duration(milliseconds: value.round())),
+                  style: TextStyle(color: muted, fontSize: 12)),
               const Spacer(),
               Text(_fmt(m.duration), style: TextStyle(color: muted, fontSize: 12)),
             ],
@@ -449,17 +545,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            IconButton(onPressed: () => m.skip(-5), icon: const Icon(Icons.replay_5)),
-            const SizedBox(width: 16),
+            IconButton.outlined(
+              tooltip: 'Voltar 5 segundos',
+              onPressed: m.loading ? null : () => m.skip(-5),
+              icon: const Icon(Icons.replay_5_rounded),
+            ),
+            const SizedBox(width: 12),
             IconButton.filled(
-              iconSize: 36,
+              style: IconButton.styleFrom(fixedSize: const Size.square(58)),
+              tooltip: m.playing ? 'Pausar' : 'Tocar',
+              iconSize: 32,
               onPressed: m.loading ? null : m.toggle,
               icon: m.loading
                   ? const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Icon(m.playing ? Icons.pause : Icons.play_arrow),
+                  : Icon(m.playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
             ),
-            const SizedBox(width: 16),
-            IconButton(onPressed: () => m.skip(5), icon: const Icon(Icons.forward_5)),
+            const SizedBox(width: 12),
+            IconButton.outlined(
+              tooltip: 'Avançar 5 segundos',
+              onPressed: m.loading ? null : () => m.skip(5),
+              icon: const Icon(Icons.forward_5_rounded),
+            ),
           ],
         ),
       ],
@@ -487,11 +593,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
+                tooltip: 'Baixar um semitom',
                 onPressed: m.loading || m.semitones <= -6 ? null : () => m.setSemitones(m.semitones - 1),
                 icon: const Icon(Icons.remove),
               ),
-              TextButton(onPressed: m.semitones == 0 ? null : () => m.setSemitones(0), child: const Text('Zerar')),
+              TextButton(
+                  onPressed: m.loading || m.semitones == 0 ? null : () => m.setSemitones(0),
+                  child: const Text('Zerar')),
               IconButton(
+                tooltip: 'Subir um semitom',
                 onPressed: m.loading || m.semitones >= 6 ? null : () => m.setSemitones(m.semitones + 1),
                 icon: const Icon(Icons.add),
               ),
@@ -510,17 +620,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
             min: 0.5,
             max: 1.5,
             divisions: 20,
-            onChanged: (v) => m.setSpeed(v),
+            onChanged: m.loading ? null : (v) => m.setSpeed(v),
           ),
         ),
-        Row(
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             OutlinedButton.icon(
-              onPressed: m.markLoop,
+              onPressed: m.loading ? null : m.markLoop,
               icon: const Icon(Icons.repeat, size: 18),
               label: Text(loopLabel),
             ),
-            const SizedBox(width: 8),
             if (m.loopA != null) TextButton(onPressed: m.clearLoop, child: const Text('Limpar')),
           ],
         ),
@@ -542,56 +654,87 @@ class _ChordPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final a = mixer.song.analysis;
-    final scheme = Theme.of(context).colorScheme;
-    if (a == null || a.chords.isEmpty) {
-      return const SizedBox(height: 120, child: Center(child: Text('Sem acordes detectados')));
+    final analysis = mixer.song.analysis;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    if (analysis == null || analysis.chords.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 19),
+        child: Text(
+          'Sem acordes detectados',
+          style: TextStyle(color: colors.onSurfaceVariant),
+        ),
+      );
     }
-    final flats = prefersFlats(transposeKey(a.key.name, mixer.semitones));
-    String name(ChordSegment c) => transposeChord(c.chord, mixer.semitones, flats: flats);
 
-    final secs = mixer.position.inMilliseconds / 1000;
-    var i = a.chordIndexAt(secs);
-    if (i < 0) i = secs < a.chords.first.start ? 0 : a.chords.length - 1;
-    final current = a.chords[i];
-    final upcoming = a.chords.skip(i + 1).where((c) => c.chord != 'N').take(3).toList();
+    final flats = prefersFlats(transposeKey(analysis.key.name, mixer.semitones));
+    String name(ChordSegment chord) => transposeChord(chord.chord, mixer.semitones, flats: flats);
 
-    return Container(
-      height: 140,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Acorde', style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.5), fontSize: 12)),
-                Text(
-                  current.chord == 'N' ? '—' : name(current),
-                  style: const TextStyle(fontSize: 52, fontWeight: FontWeight.w600, height: 1.1),
-                ),
-              ],
-            ),
+    final seconds = mixer.position.inMilliseconds / 1000;
+    var index = analysis.chordIndexAt(seconds);
+    if (index < 0) index = seconds < analysis.chords.first.start ? 0 : analysis.chords.length - 1;
+    final current = analysis.chords[index];
+    final upcoming = analysis.chords.skip(index + 1).where((chord) => chord.chord != 'N').take(3);
+    final caption = theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant);
+
+    final currentChord = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Acorde atual', style: caption),
+        const SizedBox(height: 6),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            current.chord == 'N' ? '—' : name(current),
+            style: theme.textTheme.displaySmall?.copyWith(color: colors.primary),
           ),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (final c in upcoming)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text(name(c), style: TextStyle(fontSize: 18, color: scheme.onSurface.withValues(alpha: 0.55))),
+        ),
+      ],
+    );
+    if (upcoming.isEmpty) return currentChord;
+
+    final nextChords = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Próximos acordes', style: caption),
+        const SizedBox(height: 9),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final chord in upcoming)
+              Container(
+                constraints: const BoxConstraints(minWidth: 36),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(8),
                 ),
-            ],
-          ),
-        ],
-      ),
+                child: Text(name(chord), textAlign: TextAlign.center, style: theme.textTheme.titleSmall),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 300) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [currentChord, const SizedBox(height: 14), nextChords],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: 4, child: currentChord),
+            const SizedBox(width: 16),
+            Expanded(flex: 5, child: nextChords),
+          ],
+        );
+      },
     );
   }
 }
@@ -600,82 +743,155 @@ class _StemRow extends StatelessWidget {
   final StemMixer mixer;
   final String stem;
   final String label;
-  final bool isTake;
   final VoidCallback? onDelete;
+
   const _StemRow({
     required this.mixer,
     required this.stem,
     required this.label,
-    this.isTake = false,
     this.onDelete,
   });
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isMuted = mixer.muted.contains(stem);
-    final isSolo = mixer.solo.contains(stem);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final (color, icon) = switch (stem) {
+      'vocals' => (const Color(0xFFF3A79B), Icons.mic_none_rounded),
+      'drums' => (const Color(0xFFF2C57D), Icons.album_outlined),
+      'bass' => (const Color(0xFFCAA9F2), Icons.graphic_eq_rounded),
+      'guitar' => (const Color(0xFF8CDCCB), Icons.music_note_rounded),
+      'piano' => (const Color(0xFF9FBFFF), Icons.piano_rounded),
+      'other' => (const Color(0xFFBBC8A2), Icons.layers_outlined),
+      _ => (
+          colors.primary,
+          mixer.song.isTake(stem) ? Icons.mic_none_rounded : Icons.multitrack_audio_rounded
+        ),
+    };
     final audible = mixer.effectiveVolume(stem) > 0;
-
-    Widget chip(String label, bool on, VoidCallback onTap) => InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(6),
-          child: Container(
-            width: 30,
-            height: 30,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: on ? scheme.primary : Colors.transparent,
-              border: Border.all(color: on ? scheme.primary : scheme.outlineVariant),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: on ? scheme.onPrimary : scheme.onSurface),
-            ),
-          ),
-        );
+    final gain = mixer.volumes[stem]!;
+    final trackColor = audible ? color : colors.onSurfaceVariant;
+    final ready = !mixer.loading;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 7),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 96,
-            child: Row(
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: StudioIcon(color: trackColor, icon: icon, size: 36),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
               children: [
-                if (isTake) ...[
-                  Icon(Icons.mic_none, size: 14, color: scheme.primary),
-                  const SizedBox(width: 4),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: audible ? scheme.onSurface : scheme.onSurface.withValues(alpha: 0.35)),
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: audible ? colors.onSurface : colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    _StemToggle(
+                      title: 'M',
+                      hint: 'Silenciar $label',
+                      active: mixer.muted.contains(stem),
+                      color: color,
+                      onPressed: ready ? () => mixer.toggleMute(stem) : null,
+                    ),
+                    const SizedBox(width: 5),
+                    _StemToggle(
+                      title: 'S',
+                      hint: 'Solo de $label',
+                      active: mixer.solo.contains(stem),
+                      color: color,
+                      onPressed: ready ? () => mixer.toggleSolo(stem) : null,
+                    ),
+                    if (onDelete != null)
+                      IconButton(
+                        tooltip: 'Excluir gravação',
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: onDelete,
+                      ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 27,
+                        child: SliderTheme(
+                          data: theme.sliderTheme.copyWith(
+                            trackHeight: 3,
+                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                          ),
+                          child: Slider(
+                            value: gain,
+                            activeColor: trackColor,
+                            semanticFormatterCallback: (value) =>
+                                'Volume de $label, ${(value * 100).round()}%',
+                            onChanged: ready ? (value) => mixer.setVolume(stem, value) : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${(gain * 100).round()}%',
+                      textAlign: TextAlign.right,
+                      style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          chip('M', isMuted, () => mixer.toggleMute(stem)),
-          const SizedBox(width: 6),
-          chip('S', isSolo, () => mixer.toggleSolo(stem)),
-          Expanded(
-            child: Slider(
-              value: mixer.volumes[stem]!,
-              onChanged: (v) => mixer.setVolume(stem, v),
-            ),
-          ),
-          if (onDelete != null)
-            IconButton(
-              tooltip: 'Excluir gravação',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.close, size: 18),
-              onPressed: onDelete,
-            ),
         ],
+      ),
+    );
+  }
+}
+
+class _StemToggle extends StatelessWidget {
+  final String title;
+  final String hint;
+  final bool active;
+  final Color color;
+  final VoidCallback? onPressed;
+
+  const _StemToggle({
+    required this.title,
+    required this.hint,
+    required this.active,
+    required this.color,
+    this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: hint,
+      child: Semantics(
+        toggled: active,
+        child: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(34, 32),
+            foregroundColor: active ? color : colors.onSurfaceVariant,
+            backgroundColor: active ? color.withValues(alpha: 0.17) : null,
+            side: BorderSide(color: active ? color : colors.outlineVariant),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          onPressed: onPressed,
+          child: Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        ),
       ),
     );
   }

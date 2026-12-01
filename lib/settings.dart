@@ -5,7 +5,13 @@ import 'api.dart';
 
 /// Endereço do backend. No emulador Android, 10.0.2.2 aponta para o seu PC.
 /// Pode ser trocado em tempo de build: --dart-define=API_URL=http://192.168.0.10:8000
-const _defaultUrl = String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:8000');
+String get _defaultUrl {
+  const configured = String.fromEnvironment('API_URL');
+  if (configured.isNotEmpty) return configured;
+  return !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+      ? 'http://10.0.2.2:8000'
+      : 'http://localhost:8000';
+}
 
 class AppSettings extends ChangeNotifier {
   String baseUrl = _defaultUrl;

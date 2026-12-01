@@ -3,6 +3,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
 import 'screens/library_screen.dart';
 import 'settings.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,22 +21,10 @@ class EnsaioApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const accent = Color(0xFF7C9CFF);
-    final scheme = ColorScheme.fromSeed(seedColor: accent, brightness: Brightness.dark).copyWith(
-      surface: const Color(0xFF111113),
-      primary: accent,
-    );
     return MaterialApp(
       title: 'Ensaio',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: scheme,
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFF0A0A0B),
-        appBarTheme: const AppBarTheme(backgroundColor: Colors.transparent, elevation: 0, centerTitle: false),
-        sliderTheme: const SliderThemeData(trackHeight: 3),
-        listTileTheme: const ListTileThemeData(contentPadding: EdgeInsets.symmetric(horizontal: 20)),
-      ),
+      theme: buildEnsaioTheme(),
       home: LibraryScreen(settings: settings),
     );
   }
