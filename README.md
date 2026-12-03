@@ -1,97 +1,104 @@
 # Ensaio
 
-App de ensaio para banda: toca a música separada em faixas, muda tom e velocidade em tempo real,
-mostra os acordes, repete trechos e grava voz e instrumentos por cima. Roda em Android, iOS,
-Windows, Linux e macOS.
+> [Versão em português](README.pt-BR.md)
 
-O backend que separa as faixas fica em [ensaio-api](https://github.com/gabrielfcalixto/ensaio-api).
+Free, open-source rehearsal app for bands: plays songs split into stems, changes key and speed in
+real time, shows the chords, loops sections and records vocals and instruments on top. Runs on
+Android, iOS, Windows, Linux and macOS.
 
-## Funcionalidades
+Ensaio is meant as a free alternative to paid stem-separation apps, aimed at volunteer church and
+community bands that rehearse on a tight budget.
 
-- Biblioteca com o status do processamento em tempo real
-- Player com todas as faixas sincronizadas (voz, bateria, baixo, guitarra, piano, outros)
-- Volume, mute (M) e solo (S) por faixa
-- Modo ensaio: um toque tira só o seu instrumento para você tocar junto
-- Tom de -6 a +6 semitons, com o nome do tom atualizado
-- Velocidade de 50% a 150% sem mudar o tom, mostrando o BPM resultante
-- Acorde atual em destaque e os próximos três, já transpostos
-- Loop A-B
-- Áudio hi-fi: FLAC 24 bits / 44,1 kHz sem perda, ou AAC 256 kbps para economizar dados
-- Tom em alta qualidade (opcional): o servidor transpõe com Signalsmith em vez do player
-- Gravar por cima: voz, guitarra, violão, baixo, teclado ou qualquer instrumento, com contagem
-  antes de começar, medidor de nível e escolha da entrada (interface de áudio, microfone USB)
-- Gravar com a música mais lenta ou em outro tom: a gravação é convertida para o original
-- Gravar ideia: grava do zero, vai para a biblioteca com BPM, tom e acordes detectados
-- Desktop: layout em duas colunas e atalhos de teclado
+The backend that separates the stems lives in
+[ensaio-api](https://github.com/gabrielfcalixto/ensaio-api).
 
-| Plataforma | Player | Tom em tempo real |
+## Features
+
+- Library with real-time processing status
+- Player with all stems in sync (vocals, drums, bass, guitar, piano, other)
+- Per-stem volume, mute (M) and solo (S)
+- Rehearsal mode: one tap removes just your instrument so you can play along
+- Key from -6 to +6 semitones, with the key name updated
+- Speed from 50% to 150% without changing pitch, showing the resulting BPM
+- Current chord highlighted plus the next three, already transposed
+- A-B loop
+- Hi-fi audio: lossless 24-bit / 44.1 kHz FLAC, or AAC 256 kbps to save data
+- High-quality pitch shifting (optional): the server transposes with Signalsmith instead of the player
+- Record on top: vocals, electric or acoustic guitar, bass, keys or any instrument, with count-in,
+  level meter and input selection (audio interface, USB microphone)
+- Record with the song slowed down or in another key: the take is converted back to the original
+- Record an idea: record from scratch; it goes to the library with BPM, key and chords detected
+- Desktop: two-column layout and keyboard shortcuts
+
+| Platform | Player | Real-time pitch |
 |---|---|---|
-| Android | ExoPlayer (just_audio) | sim |
-| Windows, Linux, macOS | libmpv (just_audio_media_kit) | sim |
-| iOS | AVPlayer (just_audio) | não: o servidor devolve as faixas transpostas |
+| Android | ExoPlayer (just_audio) | yes |
+| Windows, Linux, macOS | libmpv (just_audio_media_kit) | yes |
+| iOS | AVPlayer (just_audio) | no: the server returns transposed stems |
 
-O modo hi-fi (FLAC) ainda não foi testado no iPhone. Se alguma faixa não tocar lá, use o modo
-Econômico em Ajustes.
+Hi-fi mode (FLAC) has not been tested on iPhone yet. If a stem does not play there, use the
+Data saver mode in Settings.
 
-## Gravação
+## Recording
 
-1. Abra uma música e toque no microfone.
-2. Escolha o instrumento, se quer a contagem de um compasso, e toque em Gravar.
-3. A música toca e a gravação acontece ao mesmo tempo. Com loop marcado, começa no início do loop.
-4. Pare, e a gravação aparece no mixer como uma faixa nova, com volume, mute, solo e botão de excluir.
+1. Open a song and tap the microphone.
+2. Choose the instrument and whether you want a one-bar count-in, then tap Record.
+3. The song plays while recording. With a loop set, it starts at the beginning of the loop.
+4. Stop, and the take shows up in the mixer as a new stem, with volume, mute, solo and delete.
 
-O app grava em WAV sem perda, com ganho automático, cancelamento de eco e supressão de ruído
-desligados, para não achatar a dinâmica nem cortar harmônicos do instrumento.
+The app records lossless WAV with automatic gain, echo cancellation and noise suppression turned
+off, so the dynamics are not flattened and the instrument's harmonics are not cut.
 
-Para gravar bem:
-- Use fone com fio. Caixa de som vaza a música na gravação; fone Bluetooth atrasa 150 ms ou mais.
-- Ajuste a compensação de latência em Ajustes. Se a gravação ficar atrasada em relação à música,
-  aumente o valor. Comece com 0 a 30 ms em interface de áudio no PC, 80 a 200 ms em celular Android
-  e 20 a 60 ms em iPhone.
-- Guitarra e baixo: ligue numa interface de áudio e escolha ela em Ajustes > Entrada, em mono.
+Tips for a good recording:
+- Use wired headphones. Speakers leak the song into the take; Bluetooth headphones add 150 ms or more.
+- Adjust latency compensation in Settings. If the take lags behind the song, increase the value.
+  Start with 0 to 30 ms for an audio interface on a PC, 80 to 200 ms on Android phones and 20 to
+  60 ms on iPhone.
+- Guitar and bass: plug into an audio interface and select it in Settings > Input, in mono.
 
-## Atalhos no desktop
+## Desktop shortcuts
 
-| Tecla | Ação |
+| Key | Action |
 |---|---|
-| Espaço | tocar / pausar |
-| Esquerda / Direita | voltar / avançar 5 s |
-| Cima / Baixo | subir / descer o tom |
-| `[` / `]` | velocidade -5% / +5% |
-| L | marcar início e fim do loop |
-| Esc | limpar o loop |
+| Space | play / pause |
+| Left / Right | back / forward 5 s |
+| Up / Down | raise / lower key |
+| `[` / `]` | speed -5% / +5% |
+| L | set loop start and end |
+| Esc | clear loop |
 
-Na biblioteca, clique com o botão direito numa música para excluir. No celular, toque longo.
+In the library, right-click a song to delete it. On mobile, long-press.
 
-## Rodando
+## Running
 
-Precisa do Flutter 3.27 ou mais novo.
+Requires Flutter 3.27 or newer.
 
 ```bash
-bash setup.sh        # uma vez: gera android/, ios/, windows/, linux/, macos/ e aplica permissões
-                     # (internet, microfone, minSdk 23 no Android)
+bash setup.sh        # once: generates android/, ios/, windows/, linux/, macos/ and applies permissions
+                     # (internet, microphone, minSdk 23 on Android)
 ```
 
-No Windows, rode o `setup.sh` pelo Git Bash.
+On Windows, run `setup.sh` from Git Bash.
 
 ```bash
 flutter run -d windows --dart-define=API_URL=http://localhost:8000
 flutter run -d linux   --dart-define=API_URL=http://localhost:8000
 flutter run -d macos   --dart-define=API_URL=http://localhost:8000
-flutter run -d android --dart-define=API_URL=http://SEU_IP:8000
+flutter run -d android --dart-define=API_URL=http://YOUR_IP:8000
 ```
 
-No emulador Android, o padrão `http://10.0.2.2:8000` já aponta para o seu PC. No celular, use o IP
-do PC na rede. O endereço também pode ser trocado dentro do app, no ícone de ajustes.
+On the Android emulator, the default `http://10.0.2.2:8000` already points to your PC. On a phone,
+use your PC's IP on the local network. The address can also be changed inside the app, from the
+settings icon.
 
-### Dependências por plataforma
+### Platform dependencies
 
 - **Linux:** `sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv pulseaudio-utils ffmpeg`
-  (os dois últimos são usados pela gravação)
-- **Windows:** Visual Studio 2022 com "Desenvolvimento para desktop com C++"
+  (the last two are used for recording)
+- **Windows:** Visual Studio 2022 with "Desktop development with C++"
 - **macOS / iOS:** Xcode
 
-### Gerando os instaladores
+### Building installers
 
 ```bash
 flutter build apk --release
@@ -100,26 +107,34 @@ flutter build linux --release
 flutter build macos --release
 ```
 
-O GitHub Actions faz isso a cada push na `main`: roda `flutter analyze` e os testes, compila para
-Android, Windows, Linux e macOS e deixa os arquivos na aba Actions, em Artifacts.
+GitHub Actions does this on every push to `main`: it runs `flutter analyze` and the tests, builds
+for Android, Windows, Linux and macOS, and uploads the files under the Actions tab, in Artifacts.
 
-## Estrutura
+## Structure
 
 ```
 lib/
-  main.dart                 tema e inicialização do áudio no desktop
-  api.dart                  cliente HTTP do backend
-  models.dart               música, análise, acordes
-  settings.dart             endereço do servidor e API key
-  audio/stem_mixer.dart     sincronização das faixas, mix, tom, velocidade, loop
-  audio/take_recorder.dart  gravação em WAV sem perda
-  music/chords.dart         transposição de acordes e nomes das faixas
-  screens/                  biblioteca, player, gravar ideia e ajustes
-  widgets/recording.dart    configuração da gravação, contagem e medidor de nível
-  widgets/responsive.dart   largura máxima para telas grandes
+  main.dart                 theme and desktop audio initialization
+  api.dart                  backend HTTP client
+  models.dart               song, analysis, chords
+  settings.dart             server address and API key
+  audio/stem_mixer.dart     stem sync, mix, key, speed, loop
+  audio/take_recorder.dart  lossless WAV recording
+  music/chords.dart         chord transposition and stem names
+  screens/                  library, player, record idea and settings
+  widgets/recording.dart    recording setup, count-in and level meter
+  widgets/responsive.dart   max width for large screens
 test/
   chords_test.dart
 ```
 
-As pastas de plataforma (`android/`, `windows/` etc.) são geradas pelo `setup.sh` e ficam fora do git.
-Se for customizar ícone, nome ou assinatura, tire-as do `.gitignore` e commite.
+Platform folders (`android/`, `windows/` etc.) are generated by `setup.sh` and kept out of git.
+To customize the icon, name or signing, remove them from `.gitignore` and commit them.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Released under the [MIT License](LICENSE).
